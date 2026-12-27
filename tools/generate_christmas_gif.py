@@ -36,7 +36,8 @@ TRUNK = (90, 45, 10)
 SNOW_GROUND = (150, 160, 175)
 STAR = (255, 210, 40)
 STAR_GLOW = (120, 90, 10)
-GARLAND = (170, 130, 30)
+GARLAND = (255, 205, 70)
+GARLAND_DARK = (160, 110, 15)
 LIGHT_COLOURS = [(255, 0, 0), (255, 170, 0), (0, 90, 255), (255, 0, 200), (255, 255, 255)]
 CX = 40.5  # the middle of the tree: right of centre, Santa stands on the left
 # Santa, standing in the bottom left panel. R red, W white, S skin, K dark (black is off on
@@ -94,13 +95,14 @@ def tree_mask() -> dict[tuple[int, int], tuple[int, int, int]]:
 
 
 def garland(tree: dict) -> dict[tuple[int, int], tuple[int, int, int]]:
-    """Static gold garlands: gentle diagonal lines over each tier."""
+    """Static gold garlands, two pixels thick: diagonal bands over each tier."""
     px = {}
     for y0, slope in [(17, 0.35), (31, 0.3), (46, 0.25)]:
         for x in range(SIZE):
             y = int(round(y0 + slope * (x - CX)))  # from top left to bottom right
-            if (x, y) in tree and x % 2 == 0:
+            if (x, y) in tree and (x, y + 1) in tree:
                 px[(x, y)] = GARLAND
+                px[(x, y + 1)] = GARLAND_DARK
     return px
 
 
@@ -178,20 +180,19 @@ def main() -> None:
         n = rng.choice([10, 12, 14])
         fireworks.append((cx, cy, r, rng.choice(FIREWORK_COLOURS), rng.randrange(FRAMES), n, rng.random() * math.tau))
 
-    # lights: a bright pixel with a glow around it, on the tree, apart from each other; the
-    # glow stays inside the panel of the light
-    def glow(p):
-        return [(p[0] + dx, p[1] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
-                if (p[0] + dx) // PANEL == p[0] // PANEL and (p[1] + dy) // PANEL == p[1] // PANEL]
-    spots = [p for p, c in tree.items() if c in GREENS and base.get(p) in GREENS and p[1] > 11
-             and all(base.get(g) in GREENS for g in glow(p))]
+    # baubles: 2x2 pixels (p is the top left one) on the green of the tree, apart from each
+    # other, all four pixels inside one panel
+    def ball(p):
+        return [(p[0] + dx, p[1] + dy) for dx in (0, 1) for dy in (0, 1)]
+    spots = [p for p in tree if p[1] > 11 and all(base.get(b) in GREENS for b in ball(p))
+             and len({(b[0] // PANEL, b[1] // PANEL) for b in ball(p)}) == 1]
     lights = []
     taken: set[tuple[int, int]] = set()
     rng.shuffle(spots)
     for p in spots:
-        if len(lights) >= 22:
+        if len(lights) >= 20:
             break
-        if any((p[0] + dx, p[1] + dy) in taken for dx in range(-3, 4) for dy in range(-3, 4)):
+        if any((p[0] + dx, p[1] + dy) in taken for dx in range(-4, 5) for dy in range(-4, 5)):
             continue
         taken.add(p)
         period = rng.choice([6, 8, 12, 24])  # divides FRAMES: the loop has no seam
@@ -255,10 +256,11 @@ def main() -> None:
         for (x, y), c, period, phase in lights:
             t = ((f + phase) % period) / period
             # mostly fully on, with a short dip: clear lights that still twinkle
-            k = 1.0 if t < 0.6 else (0.25 if t < 0.85 else 0.6)
-            pix[x, y] = blend(GREENS[0], c, k)
-            for g in glow((x, y)):
-                pix[g[0], g[1]] = blend(base[g], c, 0.35 * k)
+            k = 1.0 if t < 0.6 else (0.35 if t < 0.85 else 0.7)
+            for b in ball((x, y)):
+                pix[b[0], b[1]] = blend(GREENS[0], c, k)
+            # the shine on the top left, brightest when the bauble is fully on
+            pix[x, y] = blend(blend(GREENS[0], c, k), (255, 255, 255), 0.6 * k)
         for x, y, life, start, fall in flakes:
             age = (f - start) % FRAMES
             if age >= life:
@@ -275,7 +277,7 @@ def main() -> None:
     pal = big.quantize(colors=64, method=Image.Quantize.MEDIANCUT)
     q = [fr.quantize(palette=pal, dither=Image.Dither.NONE) for fr in frames]
     q[0].save(out, save_all=True, append_images=q[1:], duration=DURATION_MS, loop=0, optimize=False, disposal=1)
-    print(f"{out}: {out.stat().st_size} bytes, {FRAMES} frames, {len(lights)} lights, {len(flakes)} flakes")
+    print(f"{out}: {out.stat().st_size} bytes, {FRAMES} frames, {len(lights)} baubles, {len(flakes)} flakes")
 
 
 if __name__ == "__main__":
