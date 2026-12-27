@@ -8,7 +8,8 @@ animation is made so that the drift does not show:
   star and the snow on the ground.
 - Everything that moves stays inside one 32x32 panel: each light is one pixel
   with its own random rhythm, and each snowflake appears, sinks a few pixels and
-  fades out again inside the panel where it started.
+  fades out again inside the panel where it started. Santa dances inside the bottom
+  left panel, and every firework (rocket and burst) stays inside one top panel.
 
 So no movement runs from one panel into the next one, and a panel that is ahead
 or behind only twinkles at other moments, which looks random anyway.
@@ -60,7 +61,14 @@ SANTA = [
     ".KKK....KKK.",
     "KKKK....KKKK",
 ]
-SANTA_WAVE = {(11, 10): None, (11, 11): None, (11, 12): None, (12, 9): "R", (12, 8): "R", (12, 7): "W", (11, 12): "K"}
+# Dance poses, three frames each: (dx, dy, left arm up, right arm up, left leg up, right leg up)
+DANCE = [
+    (0, 0, True, False, False, False),
+    (1, -1, True, True, False, True),
+    (2, 0, False, True, False, False),
+    (1, -1, True, True, True, False),
+]
+FIREWORK_COLOURS = [(255, 40, 40), (255, 200, 0), (60, 160, 255), (255, 80, 220), (120, 255, 120), (255, 255, 255)]
 SANTA_AT = (2, 44)
 SANTA_COLOURS = {"R": (210, 10, 10), "W": (235, 235, 235), "S": (255, 160, 110), "K": (45, 45, 45), "Y": (255, 200, 0)}
 
@@ -106,16 +114,23 @@ def star() -> dict[tuple[int, int], tuple[int, int, int]]:
     return px
 
 
-def santa(wave: bool) -> dict[tuple[int, int], tuple[int, int, int]]:
+def santa(pose: tuple) -> dict[tuple[int, int], tuple[int, int, int]]:
+    """Santa in one dance pose: arms up or down, a leg lifted, a step aside and a bounce."""
+    dx, dy, arm_l, arm_r, leg_l, leg_r = pose
     grid = {(x, y): ch for y, row in enumerate(SANTA) for x, ch in enumerate(row) if ch != "."}
-    if wave:
-        for p, ch in SANTA_WAVE.items():
-            if ch is None:
-                grid.pop(p, None)
-            else:
-                grid[p] = ch
+    for up, col, out in ((arm_l, 0, -1), (arm_r, 11, 12)):
+        if up:
+            for y in (10, 11, 12):
+                grid.pop((col, y), None)
+            grid[(out, 9)] = "R"
+            grid[(out, 8)] = "R"
+            grid[(out, 7)] = "W"  # the glove
+    for up, cols in ((leg_l, range(0, 5)), (leg_r, range(7, 12))):
+        if up:
+            leg = {(x, y): grid.pop((x, y)) for x in cols for y in (15, 16, 17) if (x, y) in grid}
+            grid.update({(x, y - 1): ch for (x, y), ch in leg.items()})
     ox, oy = SANTA_AT
-    return {(ox + x, oy + y): SANTA_COLOURS[ch] for (x, y), ch in grid.items()}
+    return {(ox + dx + x, oy + dy + y): SANTA_COLOURS[ch] for (x, y), ch in grid.items()}
 
 
 def ground() -> dict[tuple[int, int], tuple[int, int, int]]:
@@ -140,10 +155,28 @@ def main() -> None:
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 2026)
     tree = tree_mask()
     base = {**tree, **garland(tree), **ground(), **star()}
-    # Santa and his waving arm stay inside the bottom left panel
-    santa_still, santa_wave = santa(False), santa(True)
-    assert all(x < PANEL and y >= PANEL for x, y in {**santa_still, **santa_wave})
-    base_all = {**base, **santa_still, **santa_wave}  # where snow must not fall
+    # Santa dances inside the bottom left panel
+    poses = [santa(p) for p in DANCE]
+    assert all(x < PANEL and y >= PANEL and (x, y) not in tree for pz in poses for x, y in pz)
+    base_all = {**base, **{p: c for pz in poses for p, c in pz.items()}}  # where snow must not fall
+
+    # fireworks in the sky of the two top panels; a rocket and its burst stay in one panel and
+    # never touch the tree or the star
+    fireworks = []
+    for _ in range(80):
+        if len(fireworks) >= 5:
+            break
+        qx = len(fireworks) % 2
+        r = rng.choice([5, 6, 7])
+        cx = qx * PANEL + rng.randrange(r, PANEL - r)
+        cy = rng.randrange(r, PANEL - 9)
+        area = [(cx + dx, cy + dy) for dx in range(-r - 1, r + 2) for dy in range(-r - 1, r + 9)]
+        if any(p in base or p[0] // PANEL != qx or not 0 <= p[1] < PANEL for p in area):
+            continue
+        if any(abs(cx - f[0]) < 12 and abs(cy - f[1]) < 12 for f in fireworks):
+            continue
+        n = rng.choice([10, 12, 14])
+        fireworks.append((cx, cy, r, rng.choice(FIREWORK_COLOURS), rng.randrange(FRAMES), n, rng.random() * math.tau))
 
     # lights: a bright pixel with a glow around it, on the tree, apart from each other; the
     # glow stays inside the panel of the light
@@ -175,7 +208,8 @@ def main() -> None:
                     life = rng.choice([12, 24])
                     fall = life // 4  # one pixel per four frames
                     path = [(x, y + k) for k in range(fall + 1)]
-                    if all((px, py) not in base_all and py // PANEL == qy for px, py in path):
+                    if all((px, py) not in base_all and py // PANEL == qy for px, py in path) and \
+                            all(abs(x - fw[0]) > fw[2] + 1 or abs(y - fw[1]) > fw[2] + 8 for fw in fireworks):
                         flakes.append((x, y, life, rng.randrange(FRAMES), fall))
                         break
 
@@ -185,9 +219,39 @@ def main() -> None:
         pix = img.load()
         for (x, y), c in base.items():
             pix[x, y] = c
-        # Santa waves for half of the loop, in steps of three frames
-        for (x, y), c in (santa_wave if (f // 3) % 2 and f < FRAMES // 2 else santa_still).items():
+        # Santa dances: a new pose every three frames
+        for (x, y), c in poses[(f // 3) % len(poses)].items():
             pix[x, y] = c
+        # fireworks: 5 frames of a rising rocket, then 10 frames of a burst that fades and drops
+        for cx, cy, r, colour, start, n, turn in fireworks:
+            age = (f - start) % FRAMES
+            if age < 5:
+                y = cy + 8 - age * 2
+                pix[cx, y] = (255, 230, 160)
+                if y + 1 < PANEL:
+                    pix[cx, y + 1] = (120, 80, 30)
+            elif age < 15:
+                k = (age - 5) / 9  # 0 .. 1
+                fade = 1.0 - k * 0.85
+                inner = FIREWORK_COLOURS[(FIREWORK_COLOURS.index(colour) + 2) % len(FIREWORK_COLOURS)]
+                dist = r * (0.35 + 0.65 * math.sqrt(k))
+                drop = 2 * k * k  # a little gravity
+                # (distance factor, colour, brightness): the spark, its tail, and an inner ring
+                layers = [(1.0, colour, fade), (0.72, colour, 0.45 * fade), (0.5, inner, 0.8 * fade)]
+                for i in range(n):
+                    a = turn + i * math.tau / n
+                    for m, c, b in layers:
+                        if m == 0.5 and i % 2:
+                            continue  # the inner ring has half the sparks
+                        # crackle at the end: sparks blink out one by one
+                        if k > 0.6 and m == 1.0 and (i * 7 + age) % 3 == 0:
+                            continue
+                        x = int(round(cx + m * dist * math.cos(a)))
+                        y = int(round(cy + m * dist * math.sin(a) + drop))
+                        if (x // PANEL, y // PANEL) == (cx // PANEL, 0) and (x, y) not in base:
+                            pix[x, y] = scale(c, b)
+                if age < 7:
+                    pix[cx, cy] = (255, 255, 255)  # the flash
         for (x, y), c, period, phase in lights:
             t = ((f + phase) % period) / period
             # mostly fully on, with a short dip: clear lights that still twinkle
